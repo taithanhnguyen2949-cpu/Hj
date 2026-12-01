@@ -1,0 +1,688 @@
+name: Build APK TV
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Tao project
+        run: |
+          mkdir -p app/src/main/java/com/trunggian/tv app/src/main/res/values app/src/main/res/drawable
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "TrungGianTV"
+          include(":app")
+          EOF
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+          cat > gradle.properties <<'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2g
+          EOF
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.trunggian.tv"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.trunggian.tv"
+                  minSdk = 21
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies { implementation("androidx.webkit:webkit:1.11.0") }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-feature android:name="android.software.leanback" android:required="false"/>
+              <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+              <application
+                  android:label="Trung Gian TV"
+                  android:icon="@drawable/banner"
+                  android:banner="@drawable/banner"
+                  android:theme="@style/AppTheme"
+                  android:usesCleartextTraffic="true"
+                  android:hardwareAccelerated="true">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="sensorLandscape"
+                      android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|uiMode|density|smallestScreenSize|screenLayout">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                          <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/res/values/styles.xml <<'EOF'
+          <resources>
+              <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+                  <item name="android:windowFullscreen">true</item>
+                  <item name="android:windowBackground">@android:color/black</item>
+              </style>
+          </resources>
+          EOF
+          cat > app/src/main/res/drawable/banner.xml <<'EOF'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <size android:width="320dp" android:height="180dp"/>
+              <gradient android:startColor="#FF9800" android:endColor="#E65100" android:angle="45"/>
+          </shape>
+          EOF
+          cat > app/src/main/java/com/trunggian/tv/MainActivity.kt <<'EOF'
+          package com.trunggian.tv
+
+          import android.app.Activity
+          import android.app.AlertDialog
+          import android.content.Context
+          import android.graphics.Bitmap
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.Paint
+          import android.media.AudioManager
+          import android.net.Uri
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.os.Message
+          import android.os.SystemClock
+          import android.text.InputType
+          import android.view.*
+          import android.view.inputmethod.InputMethodManager
+          import android.webkit.*
+          import android.widget.*
+          import androidx.webkit.ScriptHandler
+          import androidx.webkit.WebViewCompat
+          import androidx.webkit.WebViewFeature
+          import java.io.ByteArrayInputStream
+
+          class CursorView(c: Context) : View(c) {
+              var cx = 0f
+              var cy = 0f
+              private val d = c.resources.displayMetrics.density
+              private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+              override fun onDraw(cv: Canvas) {
+                  p.style = Paint.Style.FILL; p.color = 0x99FF9800.toInt()
+                  cv.drawCircle(cx, cy, 18f * d, p)
+                  p.style = Paint.Style.STROKE; p.strokeWidth = 3f * d; p.color = Color.WHITE
+                  cv.drawCircle(cx, cy, 18f * d, p)
+                  p.style = Paint.Style.FILL; p.color = Color.BLACK
+                  cv.drawCircle(cx, cy, 3f * d, p)
+              }
+          }
+
+          class MainActivity : Activity() {
+              companion object {
+                  val AD = listOf(
+                      "doubleclick.net", "googlesyndication.com", "googleadservices.com", "adnxs.com",
+                      "adsterra.com", "popads.net", "popcash.net", "propellerads.com", "onclickads.net",
+                      "exoclick.com", "exosrv.com", "juicyads.com", "trafficjunky.com", "clickadu.com",
+                      "hilltopads.net", "adcash.com", "mgid.com", "taboola.com", "outbrain.com",
+                      "revcontent.com", "adsco.re", "a-ads.com", "pubmatic.com", "rubiconproject.com",
+                      "criteo.com", "amazon-adsystem.com", "adform.net", "admaven.com", "ad-maven.com",
+                      "richads.com", "monetag.com", "profitablecpmrate.com", "highperformanceformat.com",
+                      "effectivegatecpm.com", "adskeeper.com", "onclkds.com", "tsyndicate.com",
+                      "trafficfactory.biz", "adexchangeclear.com"
+                  )
+                  const val HIDE = """.ads,.ad,.adv,.advert,.advertisement,.ad-banner,.banner-ads,.ads-banner,.adsbygoogle,ins.adsbygoogle,[id^="google_ads"],[id^="div-gpt-ad"],iframe[src*="doubleclick"],iframe[src*="googlesyndication"],[class^="ads-"],[id^="ads-"],[class^="adv-"],[id^="ads_"]"""
+                  const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+                  const val JS = """
+                  (function(){
+                    if(window.__tg)return;window.__tg=1;
+                    var AD=%AD%,DK=%DK%;
+                    var css='.tg-dark{filter:invert(1) hue-rotate(180deg)}.tg-dark img,.tg-dark video,.tg-dark canvas,.tg-dark picture{filter:invert(1) hue-rotate(180deg)}';
+                    if(AD)css+='%HIDE%{display:none!important}';
+                    function add(){
+                      if(window.__tgDone||!document.documentElement)return;window.__tgDone=1;
+                      var s=document.createElement('style');s.textContent=css;
+                      (document.head||document.documentElement).appendChild(s);
+                      if(DK)document.documentElement.classList.add('tg-dark');
+                    }
+                    add();
+                    document.addEventListener('readystatechange',add);
+                    if(AD)window.open=function(){return null};
+                    function pick(){var v=document.getElementsByTagName('video'),b=null,m=-1;for(var i=0;i<v.length;i++){var a=v[i].clientWidth*v[i].clientHeight;if(a>m){m=a;b=v[i]}}return b}
+                    function act(m){
+                      var v=pick();
+                      if(v){if(m.a=='toggle'){if(v.paused){v.play()}else{v.pause()}}else if(m.a=='seek'){v.currentTime=Math.max(0,v.currentTime+m.s)}}
+                      var f=document.getElementsByTagName('iframe');
+                      for(var j=0;j<f.length;j++){try{f[j].contentWindow.postMessage(m,'*')}catch(x){}}
+                    }
+                    window.addEventListener('message',function(e){if(e.data&&e.data.tg)act(e.data)});
+                    window.__tgAct=function(a,s){act({tg:1,a:a,s:s})};
+                    window.__tgDark=function(on){document.documentElement.classList.toggle('tg-dark',on)};
+                    window.__tgInput=function(){
+                      var a=document.activeElement;if(!a)return false;
+                      var t=(a.type||'').toLowerCase();
+                      if(/^(button|submit|checkbox|radio|image|reset|range|file)/.test(t))return false;
+                      return !!({INPUT:1,TEXTAREA:1,SELECT:1}[a.tagName])||!!a.isContentEditable;
+                    };
+                    window.__tgNav=function(W,H,x,y,d){
+                      var iw=window.innerWidth,ih=window.innerHeight,k=W/iw;x/=k;y/=k;
+                      var L=document.querySelectorAll('a[href],button,input,select,textarea,summary,iframe,video,[onclick],[role=button],[role=link],[role=tab],[tabindex]');
+                      var bs=1e9,bx=0,by=0,found=false;
+                      for(var i=0;i<L.length;i++){
+                        var e=L[i],r=e.getBoundingClientRect();
+                        if(r.width<6||r.height<6||r.bottom<0||r.right<0||r.top>ih||r.left>iw)continue;
+                        var big=e.tagName!='IFRAME'&&e.tagName!='VIDEO'&&r.width*r.height>0.6*iw*ih;
+                        if(big)continue;
+                        var cx=Math.min(Math.max(r.left+r.width/2,2),iw-2),cy=Math.min(Math.max(r.top+r.height/2,2),ih-2);
+                        var dx=cx-x,dy=cy-y,p,q;
+                        if(d==0){p=-dy;q=Math.abs(dx)}else if(d==1){p=dy;q=Math.abs(dx)}else if(d==2){p=-dx;q=Math.abs(dy)}else{p=dx;q=Math.abs(dy)}
+                        if(p<8||q>p*2.5)continue;
+                        var sc=p+q*2;
+                        if(sc>=bs)continue;
+                        var t=document.elementFromPoint(cx,cy);
+                        if(!t||!(e.contains(t)||t.contains(e)))continue;
+                        bs=sc;bx=cx;by=cy;found=true;
+                      }
+                      return found?(Math.round(bx*k)+','+Math.round(by*k)):'none';
+                    };
+                  })();
+                  """
+              }
+
+              lateinit var root: FrameLayout
+              lateinit var web: WebView
+              lateinit var home: ScrollView
+              lateinit var list: LinearLayout
+              lateinit var menu: ScrollView
+              lateinit var menuList: LinearLayout
+              lateinit var cursor: CursorView
+              lateinit var prefs: android.content.SharedPreferences
+              val ui = Handler(Looper.getMainLooper())
+              val hideCur = Runnable { cursor.animate().alpha(0f).setDuration(300).start() }
+              var customView: View? = null
+              var customCb: WebChromeClient.CustomViewCallback? = null
+              var host = ""
+              var firstLoad = true
+              var clearHist = false
+              var adblock = true
+              var dark = false
+              var snap = true
+              var desktop = true
+              var zoom = 100
+              var okLong = false
+              var swallowOk = false
+              var navBusy = false
+              var docScript = false
+              var handle: ScriptHandler? = null
+
+              fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+              fun lp() = FrameLayout.LayoutParams(-1, -1)
+              fun base(h: String?) = (h ?: "").split(".").takeLast(2).joinToString(".")
+              fun script() = JS.replace("%AD%", adblock.toString()).replace("%DK%", dark.toString()).replace("%HIDE%", HIDE)
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                  prefs = getSharedPreferences("tg", 0)
+                  adblock = prefs.getBoolean("ad", true)
+                  dark = prefs.getBoolean("dark", false)
+                  snap = prefs.getBoolean("snap", true)
+                  desktop = prefs.getBoolean("desk", true)
+                  zoom = prefs.getInt("zoom", 100)
+                  root = FrameLayout(this)
+                  root.setBackgroundColor(0xFF101014.toInt())
+                  setContentView(root)
+                  buildWeb()
+                  list = LinearLayout(this)
+                  list.orientation = LinearLayout.VERTICAL
+                  list.setPadding(dp(64), dp(48), dp(64), dp(48))
+                  home = ScrollView(this)
+                  home.setBackgroundColor(0xFF101014.toInt())
+                  home.addView(list)
+                  root.addView(home, lp())
+                  cursor = CursorView(this)
+                  root.addView(cursor, lp())
+                  menuList = LinearLayout(this)
+                  menuList.orientation = LinearLayout.VERTICAL
+                  menuList.setPadding(dp(20), dp(20), dp(20), dp(20))
+                  menu = ScrollView(this)
+                  menu.setBackgroundColor(0xEE16161C.toInt())
+                  menu.addView(menuList)
+                  menu.visibility = View.GONE
+                  root.addView(menu, FrameLayout.LayoutParams(dp(400), -1, Gravity.END))
+                  showHome()
+              }
+
+              fun saveAll() {
+                  prefs.edit().putBoolean("ad", adblock).putBoolean("dark", dark).putBoolean("snap", snap)
+                      .putBoolean("desk", desktop).putInt("zoom", zoom).apply()
+              }
+
+              fun applyUA() {
+                  web.settings.userAgentString =
+                      if (desktop) DESKTOP_UA else WebSettings.getDefaultUserAgent(this).replace("; wv", "")
+              }
+
+              fun applyScript() {
+                  if (!docScript) return
+                  handle?.remove()
+                  handle = WebViewCompat.addDocumentStartJavaScript(web, script(), setOf("*"))
+              }
+
+              fun buildWeb() {
+                  web = WebView(this)
+                  val s = web.settings
+                  s.javaScriptEnabled = true
+                  s.domStorageEnabled = true
+                  s.mediaPlaybackRequiresUserGesture = false
+                  s.useWideViewPort = true
+                  s.loadWithOverviewMode = true
+                  s.setSupportMultipleWindows(true)
+                  s.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                  s.textZoom = zoom
+                  web.isFocusable = true
+                  web.isFocusableInTouchMode = true
+                  CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+                  applyUA()
+                  docScript = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+                  applyScript()
+                  web.webViewClient = object : WebViewClient() {
+                      override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? {
+                          if (adblock) {
+                              val h = r.url.host ?: return null
+                              if (AD.any { h == it || h.endsWith("." + it) })
+                                  return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                          }
+                          return null
+                      }
+                      override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
+                          val sc = r.url.scheme ?: ""
+                          if (sc != "http" && sc != "https" && sc != "about" && sc != "blob" && sc != "data") return true
+                          if (adblock && !firstLoad && r.isForMainFrame && !r.hasGesture() &&
+                              base(r.url.host) != base(host)) return true
+                          return false
+                      }
+                      override fun onPageStarted(v: WebView, url: String?, f: Bitmap?) {
+                          host = Uri.parse(url ?: "").host ?: host
+                          if (!docScript) v.evaluateJavascript(script(), null)
+                      }
+                      override fun onPageFinished(v: WebView, url: String?) {
+                          if (url != "about:blank") {
+                              firstLoad = false
+                              if (clearHist) { v.clearHistory(); clearHist = false }
+                          }
+                          if (!docScript) v.evaluateJavascript(script(), null)
+                      }
+                  }
+                  web.webChromeClient = object : WebChromeClient() {
+                      override fun onShowCustomView(v: View, cb: WebChromeClient.CustomViewCallback) {
+                          hideFull()
+                          customView = v
+                          customCb = cb
+                          root.addView(v, lp())
+                          cursor.visibility = View.GONE
+                          menu.visibility = View.GONE
+                      }
+                      override fun onHideCustomView() { hideFull() }
+                      override fun onCreateWindow(v: WebView, d: Boolean, g: Boolean, m: Message): Boolean {
+                          if (!g) return false
+                          val t = WebView(this@MainActivity)
+                          t.webViewClient = object : WebViewClient() {
+                              override fun shouldOverrideUrlLoading(x: WebView, r: WebResourceRequest): Boolean {
+                                  if (!adblock || base(r.url.host) == base(host)) web.loadUrl(r.url.toString())
+                                  return true
+                              }
+                          }
+                          (m.obj as WebView.WebViewTransport).webView = t
+                          m.sendToTarget()
+                          return true
+                      }
+                  }
+                  root.addView(web, lp())
+              }
+
+              fun hideFull() {
+                  val v = customView ?: return
+                  root.removeView(v)
+                  customView = null
+                  customCb?.onCustomViewHidden()
+                  customCb = null
+                  if (web.visibility == View.VISIBLE) cursor.visibility = View.VISIBLE
+              }
+
+              // ===== Man hinh danh sach web =====
+              fun card(label: String, onClick: () -> Unit): TextView {
+                  val t = TextView(this)
+                  t.text = label
+                  t.textSize = 24f
+                  t.setTextColor(Color.WHITE)
+                  t.setPadding(dp(24), dp(14), dp(24), dp(14))
+                  t.isFocusable = true
+                  t.isClickable = true
+                  t.setBackgroundColor(0xFF23232B.toInt())
+                  t.setOnFocusChangeListener { v, f ->
+                      v.setBackgroundColor(if (f) 0xFFFF9800.toInt() else 0xFF23232B.toInt())
+                      (v as TextView).setTextColor(if (f) Color.BLACK else Color.WHITE)
+                  }
+                  t.setOnClickListener { onClick() }
+                  val p = LinearLayout.LayoutParams(-1, -2)
+                  p.bottomMargin = dp(10)
+                  t.layoutParams = p
+                  return t
+              }
+
+              fun sites(): List<String> = (prefs.getString("sites", "") ?: "").split("\n").filter { it.isNotBlank() }
+              fun saveSites(l: List<String>) { prefs.edit().putString("sites", l.joinToString("\n")).apply() }
+
+              fun refreshHome() {
+                  list.removeAllViews()
+                  val title = TextView(this)
+                  title.text = "Trung Gian TV"
+                  title.textSize = 34f
+                  title.setTextColor(Color.WHITE)
+                  title.setPadding(0, 0, 0, dp(20))
+                  list.addView(title)
+                  val add = card("+  Nhập tên miền mới") { askDomain() }
+                  list.addView(add)
+                  for (s in sites()) {
+                      val c = card(s) { open(s) }
+                      c.setOnLongClickListener { saveSites(sites() - s); refreshHome(); true }
+                      list.addView(c)
+                  }
+                  val hint = TextView(this)
+                  hint.text = "Giữ nút OK trên một web để xoá khỏi danh sách"
+                  hint.textSize = 18f
+                  hint.setTextColor(0xFF888888.toInt())
+                  list.addView(hint)
+                  add.requestFocus()
+              }
+
+              fun showHome() {
+                  hideFull()
+                  web.loadUrl("about:blank")
+                  web.visibility = View.GONE
+                  cursor.visibility = View.GONE
+                  menu.visibility = View.GONE
+                  home.visibility = View.VISIBLE
+                  refreshHome()
+              }
+
+              fun askDomain() {
+                  val et = EditText(this)
+                  et.hint = "vd: truyen.com"
+                  et.textSize = 24f
+                  et.setSingleLine()
+                  et.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+                  AlertDialog.Builder(this).setTitle("Nhập tên miền").setView(et)
+                      .setPositiveButton("Mở") { _, _ -> open(et.text.toString()) }
+                      .setNegativeButton("Huỷ", null).show()
+              }
+
+              fun open(s: String) {
+                  var t = s.trim()
+                  if (t.isEmpty()) return
+                  if (!sites().contains(t)) saveSites(sites() + t)
+                  if (!t.startsWith("http", true)) t = "https://" + t
+                  host = Uri.parse(t).host ?: ""
+                  firstLoad = true
+                  clearHist = true
+                  home.visibility = View.GONE
+                  web.visibility = View.VISIBLE
+                  cursor.visibility = View.VISIBLE
+                  web.requestFocus()
+                  setCursor(root.width / 2f, root.height / 2f)
+                  web.loadUrl(t)
+                  Toast.makeText(this, "Giữ OK 1 giây hoặc bấm MENU để mở menu", Toast.LENGTH_LONG).show()
+              }
+
+              // ===== Con tro + thao tac =====
+              fun setCursor(x: Float, y: Float) {
+                  cursor.cx = x.coerceIn(0f, (maxOf(root.width, 2) - 1).toFloat())
+                  cursor.cy = y.coerceIn(0f, (maxOf(root.height, 2) - 1).toFloat())
+                  cursor.alpha = 1f
+                  cursor.invalidate()
+                  ui.removeCallbacks(hideCur)
+                  ui.postDelayed(hideCur, 4000)
+              }
+
+              fun scroll(lines: Float) {
+                  val t = SystemClock.uptimeMillis()
+                  val pp = MotionEvent.PointerProperties()
+                  pp.id = 0
+                  pp.toolType = MotionEvent.TOOL_TYPE_MOUSE
+                  val pc = MotionEvent.PointerCoords()
+                  pc.x = cursor.cx
+                  pc.y = cursor.cy
+                  pc.setAxisValue(MotionEvent.AXIS_VSCROLL, -lines)
+                  val ev = MotionEvent.obtain(t, t, MotionEvent.ACTION_SCROLL, 1, arrayOf(pp), arrayOf(pc),
+                      0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0)
+                  web.dispatchGenericMotionEvent(ev)
+                  ev.recycle()
+              }
+
+              fun moveFree(dir: Int, rep: Int) {
+                  val st = 14f * resources.displayMetrics.density * (1 + minOf(rep, 24) / 4f)
+                  var x = cursor.cx
+                  var y = cursor.cy
+                  when (dir) { 0 -> y -= st; 1 -> y += st; 2 -> x -= st; else -> x += st }
+                  val m = 30f * resources.displayMetrics.density
+                  if (dir == 0 && y < m) { scroll(-3f); y = m }
+                  if (dir == 1 && y > root.height - m) { scroll(3f); y = root.height - m }
+                  setCursor(x, y)
+              }
+
+              fun navigate(dir: Int, retry: Boolean) {
+                  if (navBusy) return
+                  navBusy = true
+                  val js = "window.__tgNav?window.__tgNav(" + web.width + "," + web.height + "," +
+                      cursor.cx + "," + cursor.cy + "," + dir + "):'none'"
+                  web.evaluateJavascript(js) { r ->
+                      navBusy = false
+                      val s = r?.trim('"') ?: "none"
+                      if (s.contains(",")) {
+                          val p = s.split(",")
+                          setCursor(p[0].toFloat(), p[1].toFloat())
+                      } else if (dir < 2) {
+                          scroll(if (dir == 0) -5f else 5f)
+                          if (retry) ui.postDelayed({ navigate(dir, false) }, 250)
+                      } else moveFree(dir, 0)
+                  }
+              }
+
+              fun tap() {
+                  val x = cursor.cx
+                  val y = cursor.cy
+                  val t = SystemClock.uptimeMillis()
+                  val dn = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x, y, 0)
+                  dn.source = InputDevice.SOURCE_TOUCHSCREEN
+                  web.dispatchTouchEvent(dn)
+                  dn.recycle()
+                  ui.postDelayed({
+                      val up = MotionEvent.obtain(t, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y, 0)
+                      up.source = InputDevice.SOURCE_TOUCHSCREEN
+                      web.dispatchTouchEvent(up)
+                      up.recycle()
+                      ui.postDelayed({ checkInput() }, 350)
+                  }, 60)
+              }
+
+              fun checkInput() {
+                  web.evaluateJavascript("window.__tgInput&&window.__tgInput()") { r ->
+                      if (r == "true") {
+                          web.requestFocus()
+                          (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(web, 0)
+                      }
+                  }
+              }
+
+              fun act(a: String, s: Int) {
+                  web.evaluateJavascript("window.__tgAct&&window.__tgAct('" + a + "'," + s + ")", null)
+              }
+
+              fun goBackOrHome() {
+                  if (customView != null) hideFull()
+                  else if (web.canGoBack()) web.goBack()
+                  else showHome()
+              }
+
+              fun setZoom(d: Int) {
+                  zoom = (zoom + d).coerceIn(70, 250)
+                  web.settings.textZoom = zoom
+                  saveAll()
+              }
+
+              fun showMenu(idx: Int = 0) {
+                  menuList.removeAllViews()
+                  fun onOff(b: Boolean) = if (b) "BẬT" else "TẮT"
+                  fun item(t: String, a: () -> Unit) { menuList.addView(card(t) { a() }) }
+                  item("Tải lại trang") { menu.visibility = View.GONE; web.reload() }
+                  item("Danh sách web") { showHome() }
+                  item("Chặn quảng cáo: " + onOff(adblock)) {
+                      adblock = !adblock; saveAll(); applyScript(); web.reload(); showMenu(2)
+                  }
+                  item("Giao diện tối: " + onOff(dark)) {
+                      dark = !dark; saveAll(); applyScript()
+                      web.evaluateJavascript("window.__tgDark&&window.__tgDark(" + dark + ")", null)
+                      showMenu(3)
+                  }
+                  item("Điều khiển: " + (if (snap) "Nhảy theo liên kết" else "Con trỏ tự do")) {
+                      snap = !snap; saveAll(); showMenu(4)
+                  }
+                  item("Chữ to hơn (" + zoom + "%)") { setZoom(10); showMenu(5) }
+                  item("Chữ nhỏ hơn (" + zoom + "%)") { setZoom(-10); showMenu(6) }
+                  item("Kiểu trang: " + (if (desktop) "Máy tính" else "Điện thoại")) {
+                      desktop = !desktop; saveAll(); applyUA(); web.reload(); showMenu(7)
+                  }
+                  item("Đóng menu") { menu.visibility = View.GONE }
+                  menu.visibility = View.VISIBLE
+                  menu.bringToFront()
+                  menuList.getChildAt(idx)?.requestFocus()
+              }
+
+              // ===== Phim dieu khien =====
+              fun dpad(k: Int, rep: Int, full: Boolean) {
+                  val dir = when (k) {
+                      KeyEvent.KEYCODE_DPAD_UP -> 0
+                      KeyEvent.KEYCODE_DPAD_DOWN -> 1
+                      KeyEvent.KEYCODE_DPAD_LEFT -> 2
+                      else -> 3
+                  }
+                  if (full) {
+                      val sk = 10 + minOf(rep, 30) * 2
+                      if (dir == 2) act("seek", -sk)
+                      else if (dir == 3) act("seek", sk)
+                      else (getSystemService(Context.AUDIO_SERVICE) as AudioManager).adjustStreamVolume(
+                          AudioManager.STREAM_MUSIC,
+                          if (dir == 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
+                          AudioManager.FLAG_SHOW_UI)
+                      return
+                  }
+                  if (snap) navigate(dir, true) else moveFree(dir, rep)
+              }
+
+              fun ok(e: KeyEvent, down: Boolean, full: Boolean) {
+                  if (full) { if (!down) act("toggle", 0); return }
+                  if (down) {
+                      if (e.repeatCount == 0) okLong = false
+                      else if (!okLong && e.eventTime - e.downTime > 700) {
+                          okLong = true
+                          swallowOk = true
+                          showMenu()
+                      }
+                  } else {
+                      if (!okLong) tap()
+                      okLong = false
+                  }
+              }
+
+              override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+                  if (home.visibility == View.VISIBLE) return super.dispatchKeyEvent(e)
+                  val k = e.keyCode
+                  val down = e.action == KeyEvent.ACTION_DOWN
+                  if (menu.visibility == View.VISIBLE) {
+                      if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_MENU) {
+                          if (!down) menu.visibility = View.GONE
+                          return true
+                      }
+                      if (swallowOk && (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER)) {
+                          if (!down) swallowOk = false
+                          return true
+                      }
+                      return super.dispatchKeyEvent(e)
+                  }
+                  val full = customView != null
+                  when (k) {
+                      KeyEvent.KEYCODE_BACK -> { if (!down) goBackOrHome(); return true }
+                      KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_SETTINGS,
+                      KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_PROG_RED -> {
+                          if (down && e.repeatCount == 0) showMenu()
+                          return true
+                      }
+                      KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                          if (down && e.repeatCount == 0) act("toggle", 0)
+                          return true
+                      }
+                      KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_NEXT -> { if (down) act("seek", 30); return true }
+                      KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { if (down) act("seek", -30); return true }
+                      KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> { if (down) scroll(8f); return true }
+                      KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_CHANNEL_UP -> { if (down) scroll(-8f); return true }
+                      KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                          ok(e, down, full); return true
+                      }
+                      KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                      KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                          if (down) dpad(k, e.repeatCount, full)
+                          return true
+                      }
+                  }
+                  return super.dispatchKeyEvent(e)
+              }
+
+              override fun onPause() { super.onPause(); web.onPause() }
+              override fun onResume() { super.onResume(); web.onResume() }
+              override fun onDestroy() { web.destroy(); super.onDestroy() }
+          }
+          EOF
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Build APK
+        run: |
+          gradle assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk TrungGianTV.apk
+
+      - name: Dang APK len Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Trung Gian TV bản ${{ github.run_number }}
+          files: TrungGianTV.apk
+          make_latest: true
