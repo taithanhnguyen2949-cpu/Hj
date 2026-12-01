@@ -551,7 +551,7 @@ jobs:
                   else showHome()
               }
 
-              fun setZoom(d: Int) {
+              fun changeZoom(d: Int) {
                   zoom = (zoom + d).coerceIn(70, 250)
                   web.settings.textZoom = zoom
                   saveAll()
@@ -574,8 +574,8 @@ jobs:
                   item("Điều khiển: " + (if (snap) "Nhảy theo liên kết" else "Con trỏ tự do")) {
                       snap = !snap; saveAll(); showMenu(4)
                   }
-                  item("Chữ to hơn (" + zoom + "%)") { setZoom(10); showMenu(5) }
-                  item("Chữ nhỏ hơn (" + zoom + "%)") { setZoom(-10); showMenu(6) }
+                  item("Chữ to hơn (" + zoom + "%)") { changeZoom(10); showMenu(5) }
+                  item("Chữ nhỏ hơn (" + zoom + "%)") { changeZoom(-10); showMenu(6) }
                   item("Kiểu trang: " + (if (desktop) "Máy tính" else "Điện thoại")) {
                       desktop = !desktop; saveAll(); applyUA(); web.reload(); showMenu(7)
                   }
